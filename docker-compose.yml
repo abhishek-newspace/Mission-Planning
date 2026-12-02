@@ -1,0 +1,34 @@
+﻿services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: ugv_planner_db
+    environment:
+      POSTGRES_DB: ugv_planner
+      POSTGRES_USER: ugv_user
+      POSTGRES_PASSWORD: ugv_password
+    ports:
+      # Host 55432 avoids conflict with local PostgreSQL on 5432/5433
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ugv_user -d ugv_planner"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valhalla:
+    image: ghcr.io/nilsnolde/docker-valhalla/valhalla:latest
+    container_name: ugv_planner_valhalla
+    ports:
+      - "8002:8002"
+    volumes:
+      - ./valhalla_data:/custom_files
+    environment:
+      tile_urls: https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
+      use_tiles_ignore_pbf: "True"
+      force_rebuild: "False"
+      server_threads: "4"
+
+volumes:
+  pgdata:
