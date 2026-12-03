@@ -26,8 +26,9 @@
       - ./valhalla_data:/custom_files
     environment:
       tile_urls: https://download.geofabrik.de/asia/india/southern-zone-latest.osm.pbf
-      use_tiles_ignore_pbf: "True"
-      force_rebuild: "False"
+      # False until a full build finishes; then you can set True to skip rebuilds on restart
+      use_tiles_ignore_pbf: "False"
+      force_rebuild: "True"
       server_threads: "4"
 
 volumes:

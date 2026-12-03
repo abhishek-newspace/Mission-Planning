@@ -3,6 +3,7 @@ import {
   Cartesian2,
   Cartesian3,
   Cartographic,
+  ClassificationType,
   Color,
   ColorMaterialProperty,
   ConstantProperty,
@@ -69,8 +70,18 @@ function extractExteriorRings(geom: ObstacleViolation['geojson']): number[][][] 
   return []
 }
 
-function addViolationPolygons(viewer: Viewer, violations: ObstacleViolation[]) {
+function addViolationPolygons(
+  viewer: Viewer,
+  legId: string,
+  violations: ObstacleViolation[],
+) {
+  const seen = new Set<string>()
   for (const v of violations) {
+    // Unique per leg — same building can block multiple legs
+    const id = `${VIOLATION_PREFIX}${legId}-${v.osm_id}`
+    if (seen.has(id) || viewer.entities.getById(id)) continue
+    seen.add(id)
+
     const rings = extractExteriorRings(v.geojson)
     const exterior = rings[0]
     if (!exterior || exterior.length < 3) continue
@@ -78,15 +89,21 @@ function addViolationPolygons(viewer: Viewer, violations: ObstacleViolation[]) {
       Cartesian3.fromDegrees(coord[0], coord[1]),
     )
     viewer.entities.add({
-      id: `${VIOLATION_PREFIX}${v.osm_id}`,
+      id,
       polygon: {
         hierarchy,
         material: COLOR_INVALID.withAlpha(0.45),
-        outline: true,
-        outlineColor: COLOR_INVALID,
-        heightReference: HeightReference.CLAMP_TO_GROUND,
+        // Drape on terrain; avoid outline/heightReference (unsupported combo)
+        classificationType: ClassificationType.TERRAIN,
+        outline: false,
       },
     })
+  }
+}
+
+function safeRequestRender(viewer: Viewer | null) {
+  if (viewer && !viewer.isDestroyed()) {
+    viewer.scene.requestRender()
   }
 }
 
@@ -229,6 +246,7 @@ export function CesiumMap() {
     }
 
     handler.setInputAction((movement: { endPosition: Cartesian2 }) => {
+      if (viewer.isDestroyed()) return
       const wps = latestRef.current.waypoints
       if (wps.length === 0) {
         if (preview) preview.show = false
@@ -255,12 +273,13 @@ export function CesiumMap() {
         ? `Exceeds ${maxM}m limit · ${dist.toFixed(0)} m`
         : `Leg: ${dist.toFixed(0)} m`
       updateBadge(movement.endPosition, label, exceeds)
-      viewer.scene.requestRender()
+      safeRequestRender(viewer)
     }, ScreenSpaceEventType.MOUSE_MOVE)
 
     handler.setInputAction((movement: { position: Cartesian2 }) => {
       void (async () => {
         if (routingLockRef.current) return
+        if (viewer.isDestroyed()) return
 
         const cartesian = viewer.scene.pickPosition(movement.position)
         if (!cartesian) {
@@ -280,7 +299,7 @@ export function CesiumMap() {
 
         if (wps.length === 0) {
           addFirstWaypoint(point)
-          viewer.scene.requestRender()
+          safeRequestRender(viewer)
           return
         }
 
@@ -305,6 +324,8 @@ export function CesiumMap() {
             max_direct_distance_m: maxM,
           })
 
+          if (viewer.isDestroyed()) return
+
           if (
             !result.valid &&
             result.violations.length === 0 &&
@@ -319,6 +340,8 @@ export function CesiumMap() {
           }
 
           const elevated = await samplePathTerrain(viewer, result.path, 150)
+          if (viewer.isDestroyed()) return
+
           // Ensure endpoints match clicked elevations
           if (elevated.length > 0) {
             elevated[0] = {
@@ -334,7 +357,7 @@ export function CesiumMap() {
           }
 
           const leg: RouteLeg = {
-            id: `leg-${Date.now()}`,
+            id: `leg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             mode: result.mode,
             path: elevated,
             distance_m: result.distance_m || pathLengthM(elevated),
@@ -365,7 +388,7 @@ export function CesiumMap() {
         } finally {
           routingLockRef.current = false
           setIsRouting(false)
-          viewer.scene.requestRender()
+          safeRequestRender(viewer)
         }
       })()
     }, ScreenSpaceEventType.LEFT_CLICK)
@@ -440,11 +463,11 @@ export function CesiumMap() {
         },
       })
       if (!leg.valid && leg.violations.length > 0) {
-        addViolationPolygons(viewer, leg.violations)
+        addViolationPolygons(viewer, leg.id, leg.violations)
       }
     }
 
-    viewer.scene.requestRender()
+    safeRequestRender(viewer)
   }, [waypoints, legs])
 
   // Slope overlay
@@ -501,9 +524,10 @@ export function CesiumMap() {
                 ? Color.fromCssColorString('#38bdf8').withAlpha(0.35)
                 : Color.fromCssColorString('#a8a29e').withAlpha(0.4)
             entity.polygon.material = new ColorMaterialProperty(fill)
-            entity.polygon.outline = new ConstantProperty(true)
-            entity.polygon.outlineColor = new ConstantProperty(
-              Color.fromCssColorString('#64748b'),
+            // Outlines + terrain clamp are unsupported in Cesium
+            entity.polygon.outline = new ConstantProperty(false)
+            entity.polygon.classificationType = new ConstantProperty(
+              ClassificationType.TERRAIN,
             )
           }
         }
